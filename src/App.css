@@ -404,3 +404,46 @@ select:focus { border-color: var(--accent); }
   .mgr-head span:nth-child(2), .mgr-row span:nth-child(2) { display: none; }
   .summary-cards { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ── Stat card expanded state ── */
+.stat-card.expanded {
+  grid-column: span 2;
+}
+.chart-toggle {
+  display: block;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--text-3);
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  font-family: 'DM Sans', sans-serif;
+  transition: color 0.15s;
+}
+.chart-toggle:hover { color: var(--text-2); }
+.chart-hint {
+  font-size: 11px;
+  color: var(--text-3);
+  margin-top: 8px;
+  font-style: italic;
+}
+.mini-chart {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.chart-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-3);
+  margin-top: 6px;
+  line-height: 1.4;
+}
+.chart-labels strong { color: var(--text-2); font-weight: 500; }
+.chart-range {
+  font-size: 11px;
+  margin-top: 6px;
+  font-weight: 500;
+}

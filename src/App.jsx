@@ -180,8 +180,6 @@ const DEFAULT_PROJECTS = [
     stats: [
       { id: 'units', label: 'Units deployed', value: 0, unit: '' },
       { id: 'sites', label: 'Active sites', value: 0, unit: '' },
-      { id: 'installers', label: 'Registered installers', value: 0, unit: '' },
-      { id: 'resellers', label: 'Resellers / wholesalers', value: 0, unit: '' },
     ],
     milestones: [
       { id: 'm1', text: 'Complete Blockpower deployment', done: false },
@@ -213,7 +211,9 @@ const DEFAULT_PROJECTS = [
     color: '#D85A30',
     description: 'Brand authority, content, PR and channel growth',
     stats: [
-      { id: 'followers', label: 'LinkedIn followers', value: 0, unit: '' },
+      { id: 'linkedin', label: 'LinkedIn followers', value: 0, unit: '' },
+      { id: 'facebook', label: 'Facebook followers', value: 0, unit: '' },
+      { id: 'instagram', label: 'Instagram followers', value: 0, unit: '' },
       { id: 'casestudies', label: 'Case studies published', value: 0, unit: '' },
       { id: 'pr', label: 'PR placements', value: 0, unit: '' },
     ],
@@ -226,6 +226,67 @@ const DEFAULT_PROJECTS = [
     todos: [],
   },
 ]
+
+// ── Mini sparkline chart ─────────────────────────────────────
+function MiniChart({ data, color, unit }) {
+  if (!data || data.length < 2) return null
+
+  const vals = data.map(d => d.value)
+  const min = Math.min(...vals)
+  const max = Math.max(...vals)
+  const range = max - min || 1
+
+  const W = 240, H = 80, PAD = 8
+  const pts = vals.map((v, i) => {
+    const x = PAD + (i / (vals.length - 1)) * (W - PAD * 2)
+    const y = PAD + (1 - (v - min) / range) * (H - PAD * 2)
+    return [x, y]
+  })
+
+  const polyline = pts.map(p => p.join(',')).join(' ')
+  const area = [
+    `M${pts[0][0]},${H}`,
+    ...pts.map(p => `L${p[0]},${p[1]}`),
+    `L${pts[pts.length-1][0]},${H}`,
+    'Z'
+  ].join(' ')
+
+  const fmtDate = s => {
+    const d = new Date(s)
+    return d.toLocaleDateString('en-ZA', { day: 'numeric', month: 'short' })
+  }
+
+  const fmtVal = v => unit === 'R' ? `R${v.toLocaleString()}` : v.toLocaleString()
+
+  return (
+    <div className="mini-chart">
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} style={{ overflow: 'visible' }}>
+        <defs>
+          <linearGradient id={`grad-${color.replace('#','')}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={color} stopOpacity="0.25" />
+            <stop offset="100%" stopColor={color} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <path d={area} fill={`url(#grad-${color.replace('#','')})`} />
+        <polyline points={polyline} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
+        {pts.map((p, i) => (
+          <circle key={i} cx={p[0]} cy={p[1]} r="2.5" fill={color} />
+        ))}
+      </svg>
+      <div className="chart-labels">
+        <span>{fmtDate(data[0].recorded_at)}<br/><strong>{fmtVal(vals[0])}</strong></span>
+        <span style={{ textAlign: 'right' }}>{fmtDate(data[data.length-1].recorded_at)}<br/><strong>{fmtVal(vals[vals.length-1])}</strong></span>
+      </div>
+      {max !== min && (
+        <div className="chart-range">
+          <span style={{ color: vals[vals.length-1] >= vals[0] ? '#1D9E75' : '#e87070' }}>
+            {vals[vals.length-1] >= vals[0] ? '▲' : '▼'} {Math.abs(vals[vals.length-1] - vals[0]).toLocaleString()} since first entry
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
 
 export default function App() {
   const [view, setView] = useState('personal')
@@ -250,6 +311,8 @@ export default function App() {
   const [projSaving, setProjSaving] = useState(false)
   const [newTodo, setNewTodo] = useState('')
   const [newMilestone, setNewMilestone] = useState('')
+  const [statHistory, setStatHistory] = useState({})
+  const [expandedStat, setExpandedStat] = useState(null)
 
   // ── Load personal ──────────────────────────────────────────
   const loadPersonal = useCallback(async (wk, mem) => {
@@ -297,6 +360,27 @@ export default function App() {
 
   useEffect(() => { if (view === 'projects') loadProjects() }, [view, loadProjects])
 
+  // ── Load stat history ─────────────────────────────────────
+  const loadStatHistory = useCallback(async (projectId) => {
+    const { data } = await supabase
+      .from('project_stat_history')
+      .select('*')
+      .eq('project_id', projectId)
+      .order('recorded_at', { ascending: true })
+    if (data) {
+      const grouped = {}
+      data.forEach(row => {
+        if (!grouped[row.stat_id]) grouped[row.stat_id] = []
+        grouped[row.stat_id].push({ value: row.value, recorded_at: row.recorded_at })
+      })
+      setStatHistory(grouped)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (view === 'projects') loadStatHistory(activeProject)
+  }, [view, activeProject, loadStatHistory])
+
   // ── Save projects ──────────────────────────────────────────
   const saveProjects = async (updated) => {
     setProjSaving(true)
@@ -342,10 +426,22 @@ export default function App() {
     saveProjects(updated)
   }
 
-  const updateStat = (statId, val) => {
+  const updateStat = async (statId, val) => {
     updateProject(p => ({
       ...p, stats: p.stats.map(s => s.id === statId ? { ...s, value: val } : s)
     }))
+    // Log to history
+    await supabase.from('project_stat_history').insert({
+      project_id: activeProject,
+      stat_id: statId,
+      value: val,
+      recorded_at: new Date().toISOString()
+    })
+    // Refresh history for chart
+    setStatHistory(prev => {
+      const existing = prev[statId] || []
+      return { ...prev, [statId]: [...existing, { value: val, recorded_at: new Date().toISOString() }] }
+    })
   }
 
   const toggleMilestone = (mId) => {
@@ -707,20 +803,43 @@ export default function App() {
                 {/* Stats */}
                 <div className="section-label">Key numbers</div>
                 <div className="stats-grid">
-                  {currentProject.stats.map(stat => (
-                    <div className="stat-card" key={stat.id}>
-                      <div className="metric-label">{stat.label}</div>
-                      <div className="stat-value-row">
-                        {stat.unit === 'R' && <span className="stat-unit">R</span>}
-                        <input
-                          type="number" min="0"
-                          value={stat.value}
-                          className="stat-input"
-                          onChange={e => updateStat(stat.id, parseFloat(e.target.value) || 0)}
-                        />
+                  {currentProject.stats.map(stat => {
+                    const hist = statHistory[stat.id] || []
+                    const isExpanded = expandedStat === stat.id
+                    const hasHistory = hist.length > 1
+                    return (
+                      <div className={`stat-card${isExpanded ? ' expanded' : ''}`} key={stat.id}>
+                        <div className="metric-label">{stat.label}</div>
+                        <div className="stat-value-row">
+                          {stat.unit === 'R' && <span className="stat-unit">R</span>}
+                          <input
+                            type="number" min="0"
+                            value={stat.value}
+                            className="stat-input"
+                            onChange={e => updateStat(stat.id, parseFloat(e.target.value) || 0)}
+                          />
+                        </div>
+                        {hasHistory && (
+                          <button
+                            className="chart-toggle"
+                            onClick={() => setExpandedStat(isExpanded ? null : stat.id)}
+                          >
+                            {isExpanded ? 'Hide trend ▴' : `View trend (${hist.length}) ▾`}
+                          </button>
+                        )}
+                        {!hasHistory && hist.length === 1 && (
+                          <div className="chart-hint">Update again to see trend</div>
+                        )}
+                        {isExpanded && hasHistory && (
+                          <MiniChart
+                            data={hist}
+                            color={currentProject.color}
+                            unit={stat.unit}
+                          />
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
 
                 <div className="proj-two-col">
